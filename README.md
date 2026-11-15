@@ -362,10 +362,109 @@ docker compose down
 
 The PostgreSQL named volume is preserved by default. Avoid using `docker compose down -v` unless you intentionally want to delete the database data.
 
+## AWS Deployment (EC2 + Amazon RDS)
+
+This project was successfully deployed as an executable Spring Boot JAR on an Amazon EC2 instance running Amazon Linux 2023 with Amazon Corretto 21. PostgreSQL runs on **Amazon RDS** in the same VPC. The application was tested using an SSH tunnel rather than exposing its HTTP port to the public internet.
+
+### Architecture
+
+```text
+Mac (curl http://127.0.0.1:18080/flights)
+    |
+    | SSH local port forwarding (TCP 22)
+    v
+Amazon EC2 (Spring Boot on 127.0.0.1:8080)
+    |
+    | Private VPC connection (TCP 5432)
+    v
+Amazon RDS for PostgreSQL (airline_db / aviation.flights)
+```
+
+**AWS services:** Amazon EC2, Amazon RDS for PostgreSQL, Amazon VPC, and security groups. For this deployment, the app runs directly with `java -jar`; Docker is used only for the local development setup described earlier.
+
+### Prerequisites
+
+- An EC2 instance with Java 21 installed and SSH access configured using a key pair.
+- A running, **non-public** RDS PostgreSQL instance reachable from EC2 on port `5432` through appropriately scoped security groups.
+- An `airline_db` database containing the `aviation.flights` table, initialized using `database/init.sql` against the RDS database.
+- The RDS endpoint, an authorized database username, and its password.
+
+### 1. Build the JAR on the Mac
+
+First, configure a working local PostgreSQL database and the `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` variables as explained in **Run Maven Tests Using Docker PostgreSQL** above. Then run:
+
+```bash
+./mvnw clean package
+ls -lh target/*.jar
+```
+
+The build should finish with `BUILD SUCCESS`. The executable artifact is `target/airline-api-0.0.1-SNAPSHOT.jar`.
+
+### 2. Copy the JAR to EC2
+
+Run the following **on the Mac**, replacing the placeholder with the EC2 instance's current public IPv4 address:
+
+```bash
+EC2_PUBLIC_IP="YOUR_EC2_PUBLIC_IP"
+scp -i ~/Downloads/flight-api-dev-key.pem \
+  target/airline-api-0.0.1-SNAPSHOT.jar \
+  "ec2-user@${EC2_PUBLIC_IP}:/home/ec2-user/"
+```
+
+The EC2 public IPv4 address may change after the instance has been stopped and started. The key path is an example from this deployment; use the location of your own SSH private key.
+
+### 3. Configure the database connection on EC2
+
+Connect to EC2 with SSH and set the following environment variables **in the EC2 shell**. Replace `YOUR_RDS_ENDPOINT` with the RDS endpoint shown in the AWS console.
+
+```bash
+export DB_URL="jdbc:postgresql://YOUR_RDS_ENDPOINT:5432/airline_db"
+export DB_USERNAME="postgres"
+read -rsp "RDS password: " DB_PASSWORD
+echo
+export DB_PASSWORD
+```
+
+This learning deployment used the RDS master username `postgres`. For production use, prefer a dedicated database user with only the permissions the application needs, and manage credentials using a suitable secret-management service. Never commit credentials or `.env` files to Git. These `export` commands apply only to the current shell session.
+
+### 4. Run Spring Boot on EC2
+
+```bash
+java -jar /home/ec2-user/airline-api-0.0.1-SNAPSHOT.jar \
+  --server.address=127.0.0.1
+```
+
+The `127.0.0.1` binding keeps the HTTP listener accessible only from the EC2 instance itself (including through a local SSH tunnel). Confirm that the application starts and its PostgreSQL connection pool initializes successfully.
+
+### 5. Verify the API through an SSH tunnel
+
+Keep the Spring Boot process running. In a **new Mac terminal**, open an SSH tunnel:
+
+```bash
+EC2_PUBLIC_IP="YOUR_EC2_PUBLIC_IP"
+ssh -i ~/Downloads/flight-api-dev-key.pem \
+  -N -L 18080:127.0.0.1:8080 \
+  "ec2-user@${EC2_PUBLIC_IP}"
+```
+
+Then, in another Mac terminal, check the API:
+
+```bash
+curl -i http://127.0.0.1:18080/flights
+```
+
+**Verified result:** `HTTP 200 OK` for `GET /flights` through the SSH tunnel with the Spring Boot application connected to Amazon RDS. An empty JSON array (`[]`) is valid when no flight records exist.
+
+### Security and Cleanup
+
+- Restrict EC2 SSH access (port `22`) to the current client public IP (`/32`), not the entire internet.
+- Allow PostgreSQL port `5432` on the RDS security group only from the appropriate EC2 security group; do not make RDS publicly accessible.
+- Do **not** open inbound EC2 port `8080` to the internet. Use `--server.address=127.0.0.1` and SSH port forwarding for testing.
+- After testing, stop the Spring Boot process (`Ctrl+C`), close the SSH tunnel (`Ctrl+C`), and stop EC2 and RDS when no longer needed.
+- Stopped resources can still incur storage-related charges, and a stopped RDS database instance automatically restarts after up to seven days. Monitor billing and remove unused resources when appropriate.
+
 ## Future Improvements
 
-- Deploy the Spring Boot application to AWS EC2
-- Connect the application to PostgreSQL on Amazon RDS
 - Expand unit tests for remaining `FlightService` methods and add controller tests
 - Improve error responses with a consistent JSON format
 - Add API documentation using Swagger / OpenAPI
