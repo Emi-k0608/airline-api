@@ -463,6 +463,68 @@ curl -i http://127.0.0.1:18080/flights
 - After testing, stop the Spring Boot process (`Ctrl+C`), close the SSH tunnel (`Ctrl+C`), and stop EC2 and RDS when no longer needed.
 - Stopped resources can still incur storage-related charges, and a stopped RDS database instance automatically restarts after up to seven days. Monitor billing and remove unused resources when appropriate.
 
+## Serverless Mini Demo (AWS Lambda + API Gateway)
+
+This is a separate mini-demo created to learn serverless architecture on AWS. It is not a deployment of the Spring Boot Airline API.
+
+### Architecture
+
+Mac (curl)
+  → Amazon API Gateway (HTTP API)
+  → AWS Lambda (Node.js 24.x)
+  → JSON Response
+
+### AWS Services
+
+- **AWS Lambda:** Runs a JavaScript handler.
+- **API Gateway:** Exposes the `GET /hello` endpoint.
+- **CloudWatch Logs:** Records Lambda execution logs.
+- **IAM:** Provides the Lambda execution role.
+
+### Lambda Handler
+
+```javascript
+export const handler = async (event) => {
+  console.log("Lambda function executed!");
+
+  return {
+    statusCode: 200,
+    headers: {
+      "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+      message: "Hello from Lambda!"
+    })
+  };
+};
+```
+
+### API Testing
+
+The API was tested from a Mac terminal using curl.
+
+```bash
+curl -i https://YOUR_API_ID.execute-api.ca-west-1.amazonaws.com/hello
+```
+
+Verified response:
+
+```http
+HTTP/2 200
+content-type: application/json
+
+{"message":"Hello from Lambda!"}
+```
+
+### Results
+
+- Successfully executed the Lambda function.
+- Connected API Gateway to Lambda using `GET /hello`.
+- Received `HTTP 200` and the expected JSON response.
+- Verified execution logs in CloudWatch.
+
+**Note:** This learning API uses a public HTTP endpoint without authentication and should not handle sensitive data.
+
 ## Future Improvements
 
 - Expand unit tests for remaining `FlightService` methods and add controller tests
