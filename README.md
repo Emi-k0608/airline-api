@@ -6,7 +6,9 @@ Airline API is a Spring Boot REST API for managing flight information.
 
 It supports CRUD operations, request validation, error handling, and PostgreSQL persistence.
 
-I built this project to strengthen my skills in Java backend development, REST API design, and database integration.
+The project includes automated unit and integration tests, an isolated PostgreSQL test database, Docker-based local development, and a GitHub Actions CI pipeline. A learning deployment on Amazon EC2 and Amazon RDS was also verified.
+
+I built this project to strengthen my skills in Java backend development, REST API design, database integration, cloud architecture, and continuous integration.
 
 ## Features
 
@@ -18,17 +20,21 @@ I built this project to strengthen my skills in Java backend development, REST A
 - Handle validation and not-found errors
 - Store flight data in PostgreSQL
 - Return appropriate HTTP status codes
+- Run automated unit and integration tests against isolated test infrastructure
+- Automatically test and build changes with GitHub Actions
 
 ## Tech Stack
 
-- **Language:** Java
+- **Language:** Java 21 (build target)
 - **Framework:** Spring Boot
 - **ORM / Data Access:** Spring Data JPA, Hibernate
 - **Database:** PostgreSQL
 - **Validation:** Bean Validation
-- **Testing:** JUnit, Mockito
+- **Testing:** JUnit, Mockito, Spring Boot Test, MockMvc
 - **Containerization:** Docker, Docker Compose
 - **Build Tool:** Maven (Maven Wrapper included)
+- **Continuous Integration:** GitHub Actions
+- **Cloud:** Amazon EC2, Amazon RDS, Amazon VPC
 - **Version Control:** Git, GitHub
 - **API:** REST API
 
@@ -56,35 +62,65 @@ Spring Data JPA and Hibernate are used for data persistence and object-relationa
 
 ## Testing
 
-This project uses JUnit and Mockito for automated testing.
-
-Mockito is used to mock the repository layer, allowing `FlightService` to be tested without connecting to a database.
+The automated test suite includes five service unit tests, one Spring Boot context test, and one integration test (seven tests in the verified CI run).
 
 ### Unit Tests
 
-`FlightServiceTest` includes three unit tests:
-
-- `findFlightByNumber_success`: Verifies that an existing flight is returned.
-- `findFlightByNumber_notFound`: Verifies that `FlightNotFoundException` is thrown when a flight does not exist.
-- `addFlight_success`: Verifies that `addFlight` calls the repository's `save` method and returns the expected result.
-
-### Run FlightService Unit Tests
+`FlightServiceTest` uses Mockito to mock `FlightRepository` and verify service behavior without a database connection.
 
 ```bash
 ./mvnw -Dtest=FlightServiceTest test
 ```
 
-These tests use a mocked `FlightRepository` and do not require a running PostgreSQL database.
+### Integration Test
 
-### Run All Tests
+`FlightIntegrationTest` uses `@SpringBootTest`, `@AutoConfigureMockMvc`, `@ActiveProfiles("test")`, and `@Transactional` to verify the REST API and PostgreSQL persistence together.
+
+- Seeds a flight using `saveAndFlush`.
+- Sends `GET /flights/AC123` through MockMvc.
+- Verifies HTTP 200 and the expected JSON fields.
+- Checks the test database name and user before exercising persistence.
+- Rolls back test data after the test.
+
+### Run All Tests with an Isolated PostgreSQL Database
+
+The dedicated `compose.test.yaml` starts a separate PostgreSQL test database on host port `5434`, using `airline_test_db` and `airline_test_user`. It is independent of the development database.
+
+Start Docker Desktop and run from the project root:
 
 ```bash
+export TEST_DB_PASSWORD=ci_test_password
+docker compose -f compose.test.yaml up -d --wait
 ./mvnw test
 ```
 
-This command also runs `AirlineApiApplicationTests`, which starts the Spring Boot application context and requires a working PostgreSQL connection with the current project configuration.
+The password above is a disposable test-only value matching the CI configuration, not a production credential. Use the same test password for the test container and application. Do not commit local secret files such as `.env` or `.env.test`.
 
-Make sure the database is running and `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` are configured appropriately before running all tests. See the setup options below.
+Expected result: `BUILD SUCCESS`. After testing, remove the dedicated test containers and test volume:
+
+```bash
+docker compose -f compose.test.yaml down -v
+```
+
+Do not use `down -v` on the development Compose stack unless you intend to delete its data.
+
+## Continuous Integration (GitHub Actions)
+
+The workflow is defined in `.github/workflows/ci.yml`. It runs on pushes to `main` and pull requests targeting `main`.
+
+```text
+Push / Pull Request targeting main
+    -> Checkout source code
+    -> Set up Java 21 and Maven cache
+    -> Start isolated PostgreSQL test database
+    -> Run Maven tests
+    -> Build executable JAR
+    -> Clean up test containers and volume (even on failure)
+```
+
+The workflow runs on `ubuntu-latest` with read-only repository contents permission. The test command is `./mvnw test`; the subsequent build uses `./mvnw -DskipTests package` because tests have already run. Cleanup uses `if: always()`.
+
+The pipeline was verified in a pull request and after merging to `main`. This is CI only; deployment to AWS is manual.
 
 ## How to Run (Local PostgreSQL)
 
@@ -145,11 +181,9 @@ You can override the database URL if your database uses a different host or port
 export DB_URL=jdbc:postgresql://your-database-host:5432/airline_db
 ```
 
-**5. Run the tests.**
+**5. Run the tests (optional).**
 
-```bash
-./mvnw test
-```
+Follow the isolated test database instructions in [Testing](#testing).
 
 **6. Run the application.**
 
@@ -167,8 +201,10 @@ Do not run this standalone container at the same time as the Docker Compose appl
 
 ### Build the Application
 
+Run the test suite as described in [Testing](#testing) before packaging.
+
 ```bash
-./mvnw clean package
+./mvnw clean package -DskipTests
 ```
 
 ### Build the Docker Image
@@ -216,7 +252,7 @@ Build the JAR file used by the Docker image:
 ./mvnw clean package -DskipTests
 ```
 
-`-DskipTests` is used here because running the full test suite also requires database access. Run the tests separately once PostgreSQL is available, as described below.
+`-DskipTests` is used here because running the full test suite also requires database access. Run the tests separately using the isolated test database described in [Testing](#testing).
 
 ### 3. Start the Containers
 
@@ -254,47 +290,9 @@ To inspect database logs, use:
 docker compose logs --tail=50 db
 ```
 
-### Run Maven Tests Using Docker PostgreSQL
+### Run Maven Tests
 
-In `compose.yaml`, the PostgreSQL container's port `5432` is published as port `5433` on the host's loopback interface:
-
-```yaml
-services:
-  db:
-    ports:
-      - "127.0.0.1:5433:5432"
-```
-
-This is an excerpt showing the port configuration; keep the other `db` settings in `compose.yaml` unchanged.
-
-- **Inside Docker Compose**, the application connects to `db:5432`.
-- **From your Mac**, Maven connects to `127.0.0.1:5433`.
-
-Make sure the database container is running. Then, in the same terminal where you will run Maven, set the connection variables:
-
-```bash
-export DB_URL=jdbc:postgresql://127.0.0.1:5433/airline_db
-export DB_USERNAME=airline_user
-```
-
-The value of `DB_PASSWORD` must match `POSTGRES_PASSWORD` in your `.env` file. If `.env` is a trusted, shell-compatible local file, you can load it with:
-
-```bash
-set -a
-source .env
-set +a
-export DB_PASSWORD="$POSTGRES_PASSWORD"
-```
-
-Do not share or commit the actual password. The commands above are intended for a macOS shell such as zsh.
-
-Now run all tests:
-
-```bash
-./mvnw test
-```
-
-Expected result: `BUILD SUCCESS` when all tests pass.
+Use the dedicated test database described in [Testing](#testing), rather than the development PostgreSQL container. The development database is exposed on host loopback port `5433`, while the test database uses port `5434`.
 
 ### Smoke Test
 
@@ -368,16 +366,20 @@ This project was successfully deployed as an executable Spring Boot JAR on an Am
 
 ### Architecture
 
-```text
-Mac (curl http://127.0.0.1:18080/flights)
-    |
-    | SSH local port forwarding (TCP 22)
-    v
-Amazon EC2 (Spring Boot on 127.0.0.1:8080)
-    |
-    | Private VPC connection (TCP 5432)
-    v
-Amazon RDS for PostgreSQL (airline_db / aviation.flights)
+```mermaid
+flowchart TD
+    Client["Developer / Mac<br/>curl localhost:18080"]
+
+    subgraph AWS["AWS Cloud"]
+        subgraph VPC["Amazon VPC"]
+            EC2["Amazon EC2<br/>Amazon Linux 2023<br/>Spring Boot / Java 21<br/>127.0.0.1:8080"]
+            RDS[("Amazon RDS for PostgreSQL<br/>Non-public<br/>airline_db / aviation.flights")]
+
+            EC2 -->|"TCP 5432"| RDS
+        end
+    end
+
+    Client -->|"SSH Tunnel / TCP 22"| EC2
 ```
 
 **AWS services:** Amazon EC2, Amazon RDS for PostgreSQL, Amazon VPC, and security groups. For this deployment, the app runs directly with `java -jar`; Docker is used only for the local development setup described earlier.
@@ -391,10 +393,10 @@ Amazon RDS for PostgreSQL (airline_db / aviation.flights)
 
 ### 1. Build the JAR on the Mac
 
-First, configure a working local PostgreSQL database and the `DB_URL`, `DB_USERNAME`, and `DB_PASSWORD` variables as explained in **Run Maven Tests Using Docker PostgreSQL** above. Then run:
+First, run the automated tests using the isolated database described in [Testing](#testing). Then package the application:
 
 ```bash
-./mvnw clean package
+./mvnw clean package -DskipTests
 ls -lh target/*.jar
 ```
 
@@ -527,7 +529,8 @@ content-type: application/json
 
 ## Future Improvements
 
-- Expand unit tests for remaining `FlightService` methods and add controller tests
+- Expand unit and integration test coverage and add dedicated controller tests
+- Extend CI with automated deployment and additional quality checks
 - Improve error responses with a consistent JSON format
 - Add API documentation using Swagger / OpenAPI
 - Add database migration management with Flyway
