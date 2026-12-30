@@ -1,4 +1,5 @@
 # Airline API
+**Latest Release:** [v1.0.0](https://github.com/Emi-k0608/airline-api/releases/tag/v1.0.0)
 
 ## Overview
 
